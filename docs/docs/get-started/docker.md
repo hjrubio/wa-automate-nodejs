@@ -24,6 +24,12 @@ You can use the following docker command as a drop-in replacement for the normal
 
 The docker image already has some defaults that do not need to be set via additional CLI flags.
 
+The EASY API only listens on `127.0.0.1` by default, which is not reachable through a published container port. To reach the API from outside the container, set the listen address and use the API key on every request:
+
+```bash
+> docker run -p 8080:8080 openwa/wa-automate -p 8080 --listen-address 0.0.0.0 -k 'YOUR_SECURE_KEY'
+```
+
 ## Using the docker image with your own code
 
 You can extend the docker image and use it as a base for your own custom project. This is useful so you don't have to worry about dependencies. The image is optimised and slimmed out to prevent needless bloat.

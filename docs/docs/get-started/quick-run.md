@@ -39,15 +39,17 @@ npx @open-wa/wa-automate -p 8080
 ```
 
 ### API Security
-Protect your API with an authentication key:
+Every request to the EASY API (HTTP and socket) must include the API key, either in the `api_key` header or the `key` header. If you do not set a key, a new one is generated on every launch and printed to the logs as `api_key: ...`.
 
 ```bash
-# Auto-generate a secure key
-npx @open-wa/wa-automate -p 8080 -k
+# Auto-generate a key on launch
+npx @open-wa/wa-automate -p 8080
 
-# Use a custom key
+# Use a custom key (keeps the same key across restarts)
 npx @open-wa/wa-automate -p 8080 -k 'YOUR_SECURE_KEY'
 ```
+
+By default the server only listens on `127.0.0.1`, so it is only reachable from the same machine. Use `--listen-address` (or the `WA_LISTEN_ADDRESS` env var) to accept connections from other machines.
 
 :::note
 
@@ -56,7 +58,7 @@ npx @open-wa/wa-automate -p 8080 -k 'YOUR_SECURE_KEY'
 :::
 
 ### Tunneling
-Your EASY API instance, by default, will be only accessible in your local network. This is useful and secure for local development but if you want to be able to access the API outside of your network you can do so easily with the `--tunnel` flag.
+Your EASY API instance, by default, will be only accessible from the machine it is running on. This is useful and secure for local development but if you want to be able to access the API outside of your network you can do so easily with the `--tunnel` flag.
 
 ```bash
 npx @open-wa/wa-automate -p 8080 -k 'YOUR_SECURE_KEY' --tunnel
@@ -83,11 +85,13 @@ npx @open-wa/wa-automate --session-id marketing --port 8082
 
 ## Server Deployment
 
-When deploying to a remote server, specify your API hostname for proper documentation:
+When deploying to a remote server, specify your API hostname for proper documentation, the address to listen on, and a key:
 
 ```bash
-npx @open-wa/wa-automate -p 8080 --api-host 'https://your-api-domain.com:8080'
+npx @open-wa/wa-automate -p 8080 --api-host 'https://your-api-domain.com:8080' --listen-address 0.0.0.0 -k 'YOUR_SECURE_KEY'
 ```
+
+`--api-host` and `--host` only change the links printed in the documentation, they do not change the address the server listens on. If the API sits behind a reverse proxy on the same machine, keep the default listen address (`127.0.0.1`).
 
 ## Webhook Integration
 
