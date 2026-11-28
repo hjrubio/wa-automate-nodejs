@@ -38,6 +38,22 @@ function parseIdAndScore(input) {
     }
   }
 
+/**
+ * Reduces a webhook URL to `origin + path` (no credentials, query or fragment) so it can be compared
+ * against this process's own /chatwoot endpoint. Returns null for anything that is not a plain http(s) URL.
+ */
+function normalizeWebhookEndpoint(input: string): string | null {
+    try {
+        const url = new URL(`${input || ''}`.trim());
+        if (!['http:', 'https:'].includes(url.protocol)) return null;
+        if (url.username || url.password) return null;
+        const path = url.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+        return `${url.origin}${path}`;
+    } catch (error) {
+        return null;
+    }
+}
+
 export const chatwootMiddleware: (cliConfig: cliFlags, client: Client) => expressMiddleware = (cliConfig: cliFlags, client: Client) => {
     return async (req: Request, res: Response): Promise<Response<any, Record<string, any>>> => {
         const processMesssage = async () => {
@@ -181,6 +197,7 @@ class ChatwootClient {
     accountId: string;
     inboxId: string;
     expectedSelfWebhookUrl: string;
+    selfWebhookEndpoint: string;
     origin: string;
     accountNumber: string;
     port: number;
@@ -197,6 +214,7 @@ class ChatwootClient {
         this.client = client;
         this.expectedSelfWebhookUrl = cliConfig.apiHost ? `${cliConfig.apiHost}/chatwoot ` : `${(cliConfig.host as string).includes('http') ? '' : `http${cliConfig.https || (cliConfig.cert && cliConfig.privkey) ? 's' : ''}://`}${cliConfig.host}:${cliConfig.port}/chatwoot `;
         this.expectedSelfWebhookUrl = this.expectedSelfWebhookUrl.trim()
+        this.selfWebhookEndpoint = normalizeWebhookEndpoint(this.expectedSelfWebhookUrl)
         this.key = cliConfig.key
         if (cliConfig.key) this.expectedSelfWebhookUrl = `${this.expectedSelfWebhookUrl}?api_key=${cliConfig.key}`
         const [accountId, inboxId] = (u.match(/\/(app|(api\/v1))\/accounts\/\d*(\/(inbox|inboxes)\/\d*)?/g) || [''])[0].split('/').filter(Number)
@@ -302,25 +320,32 @@ class ChatwootClient {
         else proms.push(updateInboxPromise)
 
         /**
-         * Get the inbox and test it.
+         * Test the inbox webhook. The check request carries the API key, so it is only ever sent to this process's own
+         * /chatwoot endpoint (derived from local config), never to whatever URL the inbox reports.
          */
-        if (!(get_inbox?.webhook_url || "").includes("/chatwoot")) console.log("Please set the chatwoot inbox webhook to this sessions URL with path /chatwoot")
+        const selfWebhookEndpoint = this.selfWebhookEndpoint
+        const inboxWebhookEndpoint = normalizeWebhookEndpoint(get_inbox?.webhook_url)
+        const inboxWebhookIsSelf = !!selfWebhookEndpoint && inboxWebhookEndpoint === selfWebhookEndpoint
+        if (!inboxWebhookIsSelf) {
+            const e = `The chatwoot inbox webhook does not point to this session's /chatwoot endpoint (${selfWebhookEndpoint}). Skipping webhook verification. Please set the chatwoot inbox webhook to this session's URL with path /chatwoot`
+            console.log(e)
+            log.warn(e)
+        }
         /**
          * Check the webhook URL
          */
         const chatwootWebhookCheck = async () => {
             let checkCodePromise;
-            const cancelCheckProm = () => (checkCodePromise.cancel && typeof checkCodePromise.cancel === "function") && checkCodePromise.cancel()
+            const cancelCheckProm = () => (checkCodePromise?.cancel && typeof checkCodePromise.cancel === "function") && checkCodePromise.cancel()
             try {
-                const wUrl = get_inbox.webhook_url.split('?')[0].replace(/\/+$/, "").trim()
-                const checkWhURL = `${wUrl}${wUrl.endsWith("/") ? '' : `/`}checkWebhook${this.key ? `?api_key=${this.key}` : ''}`
+                const checkWhURL = `${selfWebhookEndpoint}/checkWebhook`
                 log.info(`Verifying webhook url: ${checkWhURL}`)
                 const checkCode = uuidAPIKey.create().apiKey //random generated string
                 await new Promise(async (resolve, reject) => {
                     checkCodePromise = ev.waitFor(chatwoot_webhook_check_event_name, 5000).catch(reject)
                     await axios.post(checkWhURL, {
                         checkCode
-                    }, { headers: { api_key: this.key || '' } }).catch(reject)
+                    }, { headers: { api_key: this.key || '' }, maxRedirects: 0 }).catch(reject)
                     const checkCodeResponse = await checkCodePromise;
                     if (checkCodeResponse && checkCodeResponse[0]?.checkCode == checkCode) resolve(true); else reject(`Webhook check code is incorrect. Expected ${checkCode} - incoming ${((checkCodeResponse || [])[0] || {}).checkCode}`)
                 })
@@ -335,7 +360,7 @@ class ChatwootClient {
             }
         }
 
-        proms.push(chatwootWebhookCheck())
+        if (inboxWebhookIsSelf) proms.push(chatwootWebhookCheck())
 
         const setOnMessageProm = this.client.onMessage(this.processWAMessage.bind(this))
         const setOnAckProm = this.client.onAck(async ackEvent => {
