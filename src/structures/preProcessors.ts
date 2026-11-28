@@ -2,6 +2,7 @@ import { Client } from "../api/Client";
 import { Message } from "../api/model/message";
 import mime from "mime";
 import { outputFileSync } from "fs-extra";
+import { basename } from "path";
 import { DIRECTORY_STRATEGY } from "../api/model/config";
 import { default as PQueue }  from "p-queue";
 import { upload, getCloudUrl, S3UploadOptions, CLOUD_PROVIDERS} from "pico-s3";
@@ -44,9 +45,9 @@ const AUTO_DECRYPT: MessagePreProcessor =
 
 const AUTO_DECRYPT_SAVE: MessagePreProcessor = async (message: Message, client: Client, alreadyBeingProcessed ?: boolean) => {
   if (message.deprecatedMms3Url && message.mimetype) {
-    const filename = `${message.mId}.${mime.getExtension(
+    const filename = basename(`${message.mId}.${mime.getExtension(
       message.mimetype
-    )}`;
+    )}`.replace(/\\/g, "/"));
     const filePath = `media/${filename}`;
     if(alreadyBeingProcessed) {
       return {

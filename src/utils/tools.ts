@@ -404,15 +404,19 @@ export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, des
       /**
        * Create a temp file in tempdir, return the tempfile.
        */
-      let tfn = `${Crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.${outfileName}`;
+      const tempDir = path.resolve(tmpdir());
+      const safeName = path.basename(String(outfileName || '').replace(/\\/g, '/'));
+      let tfn = `${Crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.${safeName}`;
       if(inputType != FileInputTypes.BUFFER){
         file = await ensureDUrl(file as string, requestConfig, outfileName);
         const ext = mime.getExtension(file.match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0]);
         if(ext && !IGNORE_FILE_EXTS.includes(ext) && !tfn.endsWith(ext)) tfn = `${tfn}.${ext}`;
         file = Buffer.from(file.split(',')[1], 'base64')
       }
-      const tempFilePath = path.join(tmpdir(),tfn);
-      await fs.writeFileSync(tempFilePath, file);
+      const tempFilePath = path.resolve(tempDir, tfn);
+      if(path.dirname(tempFilePath) !== tempDir) throw new Error(`Refusing to write temporary file outside ${tempDir}`);
+      // 'wx' fails if the path already exists, so a pre-existing file or symlink is never written through.
+      fs.writeFileSync(tempFilePath, file, { flag: 'wx' });
       log.info(`Saved temporary file to ${tempFilePath}`)
       return tempFilePath
       break;
