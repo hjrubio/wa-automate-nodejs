@@ -17,6 +17,8 @@ import { optionList } from './cli-options';
 
 let checkUrl = url => typeof url === 'string' ? isUrl(url) : false;
 
+export const DEFAULT_LISTEN_ADDRESS = '127.0.0.1';
+
 const configWithCases = readJsonSync(path.join(__dirname,'../../bin/config-schema.json'));
 
 export const optionKeys = optionList.map(({ name }) => camelize(name));
@@ -248,8 +250,16 @@ export const cli: () => Promise<{
         createConfig.popup = PORT
     }
 
-    if (!(cliConfig?.key == null) && cliConfig?.key == "") {
+    /**
+     * The API is never served without a key. If the operator did not provide one, generate one for this process.
+     */
+    if (typeof cliConfig.key === 'number') cliConfig.key = String(cliConfig.key);
+    if (typeof cliConfig.key !== 'string' || !cliConfig.key.trim()) {
         cliConfig.key = uuidAPIKey.create().apiKey;
+    }
+
+    if (typeof cliConfig.listenAddress !== 'string' || !cliConfig.listenAddress.trim()) {
+        cliConfig.listenAddress = DEFAULT_LISTEN_ADDRESS;
     }
 
     if (cliConfig.viewport && cliConfig.viewport.split && cliConfig.viewport.split('x').length && cliConfig.viewport.split('x').length == 2 && cliConfig.viewport.split('x').map(Number).map(n => !!n ? n : null).filter(n => n).length == 2) {

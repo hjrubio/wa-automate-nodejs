@@ -5,7 +5,7 @@ import tcpPortUsed from 'tcp-port-used';
 import { default as axios } from 'axios'
 import { cli } from './setup';
 import { collections, generateCollections } from './collections';
-import { setUpExpressApp, setupTunnel, setupMetaProcessMiddleware, setupAuthenticationLayer, setupRefocusDisengageMiddleware, setupApiDocs, setupSwaggerStatsMiddleware, setupMediaMiddleware, app, setupSocketServer, server, setupBotPressHandler, setupTwilioCompatibleWebhook, enableCORSRequests, setupChatwoot, setupHttpServer } from './server';
+import { setUpExpressApp, setupTunnel, setupMetaProcessMiddleware, setupAuthenticationLayer, setupRefocusDisengageMiddleware, setupApiDocs, setupSwaggerStatsMiddleware, setupMediaMiddleware, app, setupSocketServer, server, setupBotPressHandler, setupTwilioCompatibleWebhook, enableCORSRequests, setupChatwoot, setupHttpServer, isApiKeyVerified } from './server';
 import { setupChatwootOutgoingMessageHandler } from './integrations/chatwoot';
 let checkUrl = (s : any) => (typeof s === "string") && isUrl(s);
 
@@ -88,8 +88,12 @@ async function start() {
 
     try {
         const client = await create({ ...createConfig });
-        setupMetaProcessMiddleware(client, cliConfig)
         await setupHttpServer(cliConfig)
+        /**
+         * Must be registered before any route that reaches the client or controls the process.
+         */
+        setupAuthenticationLayer(cliConfig)
+        setupMetaProcessMiddleware(client, cliConfig)
         if(cliConfig.autoReject){
             await client.autoReject(cliConfig.onCall)
         } else if(cliConfig.onCall) {
@@ -131,15 +135,12 @@ async function start() {
         });
 
         if (!cliConfig?.noApi) {
-            if (cliConfig?.key) {
-                spinner.info(`Please see machine logs to see the API key`)
-                console.log(`Please use the following api key for requests as a header:\napi_key: ${cliConfig.key}`)
-                setupAuthenticationLayer(cliConfig)
-            }
+            spinner.info(`Please see machine logs to see the API key`)
+            console.log(`Please use the following api key for requests as a header:\napi_key: ${cliConfig.key}`)
 
             if(cliConfig?.chatwootUrl){
                 spinner.info('Setting Up Chatwoot handler');
-                spinner.info(`Make sure to set up the Chatwoot inbox webhook to the following path on this process: /chatwoot${cliConfig.key ? `?api_key=YOUR-API-KEY` : ''}`);
+                spinner.info(`Make sure to set up the Chatwoot inbox webhook to the following path on this process: /chatwoot?api_key=YOUR-API-KEY`);
                 await setupChatwoot(cliConfig, client);
                 spinner.succeed('Chatwoot handler set up successfully');
             }
@@ -160,7 +161,8 @@ async function start() {
             if (createConfig.messagePreprocessor === "AUTO_DECRYPT_SAVE") {
                 setupMediaMiddleware();
             }
-            app.use(client.middleware((cliConfig && cliConfig.useSessionIdInPath), PORT));
+            const clientMiddleware = client.middleware((cliConfig && cliConfig.useSessionIdInPath), PORT);
+            app.use((req, res, next) => isApiKeyVerified(req) ? clientMiddleware(req, res, next) : next());
 
             if (cliConfig.socket) {
                 spinner.info("Setting up socket")
@@ -173,8 +175,8 @@ async function start() {
                 process.exit();
             })
             spinner.succeed(`Port ${PORT} is now free.`);
-            server.listen(PORT, async () => {
-                spinner.succeed(`\n• Listening on port ${PORT}!`);
+            server.listen(PORT, cliConfig.listenAddress, async () => {
+                spinner.succeed(`\n• Listening on port ${PORT} (${cliConfig.listenAddress})!`);
                 processSendData({port:PORT})
             });
             process.on('message', async function (data : any) {
