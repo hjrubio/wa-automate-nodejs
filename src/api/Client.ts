@@ -2074,8 +2074,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
   public async isGroupIdUnsafe(groupChatId: GroupChatId) : Promise<string | boolean>{
     const {data} = await axios.post('https://openwa.dev/groupId-check', {
       groupChatId,
-      sessionInfo: this.getSessionInfo(),
-      config: this.getConfig()
+      sessionInfo: this.getSessionInfo()
     })
     if(data.unsafe) console.warn(`${groupChatId} is marked as unsafe` )
     return data.err || data.unsafe;
@@ -4082,8 +4081,7 @@ public async getStatus(contactId: ContactId) : Promise<{
         log.info(`Requesting sticker from ${url}`)
         const {data} = await axios.post(url, {
           ...a,
-        sessionInfo,
-        config: this.getConfig()
+        sessionInfo
       },{
         maxBodyLength: 20000000, // 20mb request file limit
         maxContentLength: 1500000 // 1.5mb response body limit
