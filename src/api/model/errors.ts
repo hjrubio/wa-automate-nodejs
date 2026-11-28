@@ -54,6 +54,10 @@ export enum ERROR_NAME {
      */
     FILE_NOT_FOUND = "FILE_NOT_FOUND",
     /**
+     * The local file is outside the media directory, or is a session data file or browser profile file, and cannot be sent.
+     */
+    FILE_NOT_ALLOWED = "FILE_NOT_ALLOWED",
+    /**
      * The sticker metadata parameter is wrong.
      */
     BAD_STICKER_METADATA = "BAD_STICKER_METADATA",

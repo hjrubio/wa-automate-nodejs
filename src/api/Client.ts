@@ -12,8 +12,6 @@ import PQueue, { DefaultAddOptions, Options } from 'p-queue';
 import { ev, Spin } from '../controllers/events';
 import { v4 as uuidv4 } from 'uuid';
 import { default as parseFunction} from 'parse-function'
-import * as fs from 'fs'
-import datauri from 'datauri'
 import isUrl from 'is-url-superb'
 import { readJsonSync } from 'fs-extra'
 import { HealthCheck, SessionInfo } from './model/sessionInfo';
@@ -34,7 +32,7 @@ import { Listener } from 'eventemitter2';
 import PriorityQueue from 'p-queue/dist/priority-queue';
 import { MessagePreprocessors } from '../structures/preProcessors';
 import { NextFunction, Request, Response } from 'express';
-import { assertFile, processSendData, base64MimeType, ensureDUrl, FileOutputTypes, generateGHIssueLink, getDUrl, isBase64, isDataURL, now, rmFileAsync, timePromise } from '../utils/tools';
+import { assertFile, processSendData, base64MimeType, ensureDUrl, FileOutputTypes, generateGHIssueLink, getDUrl, isBase64, isDataURL, now, readMediaFileAsDataUrl, rmFileAsync, timePromise } from '../utils/tools';
 import { Call } from './model/call';
 import { AdvancedButton, Button, LocationButtonBody, Section } from './model/button';
 import { JsonObject } from 'type-fest';
@@ -1666,12 +1664,12 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
       body = body;
     } else if(typeof body == "string" && !isDataURL(body) && !isBase64(body) && !body.includes("data:")) {
       //must be a file then
-      const relativePath = path.join(path.resolve(process.cwd(),body|| ''));
-      if(typeof body == "string" && fs.existsSync(body) || fs.existsSync(relativePath)) {
-        body = await datauri(fs.existsSync(body)  ? body : relativePath);
+      const localFile = await readMediaFileAsDataUrl(body, this._createConfig);
+      if(localFile) {
+        body = localFile;
       } else if(typeof body == "string" && isUrl(body)){
         body = await getDUrl(body);
-      } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,`Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL: ${body.slice(0,25)}`)
+      } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,`Cannot find file. Make sure the file reference is a path inside the media directory, a valid URL or a valid DataURL: ${body.slice(0,25)}`)
     } else if(typeof body == "string" && (body.includes("data:") && body.includes("undefined") || body.includes("application/octet-stream") && filename && mime.lookup(filename))) {
       body = `data:${mime.lookup(filename)};base64,${(body as string).split(',')[1]}`
     }
@@ -1926,7 +1924,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
         const inputElement = await this._page.$(`#${inputElementId}`);
         return [inputElementId, inputElement];
       })(),
-      assertFile(file, filename, FileOutputTypes.TEMP_FILE_PATH as any,requestConfig || {})
+      assertFile(file, filename, FileOutputTypes.TEMP_FILE_PATH as any,requestConfig || {}, this._createConfig)
     ])
     //@ts-ignore
     await inputElement.uploadFile(fileAsLocalTemp as string);
@@ -2154,12 +2152,12 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
       //check if the 'base64' file exists
       if(!isDataURL(file)) {
         //must be a file then
-        const relativePath = path.join(path.resolve(process.cwd(),file|| ''));
-        if(fs.existsSync(file) || fs.existsSync(relativePath)) {
-          file = await datauri(fs.existsSync(file)  ? file : relativePath);
+        const localFile = await readMediaFileAsDataUrl(file, this._createConfig);
+        if(localFile) {
+          file = localFile;
         } else if(isUrl(file)){
           file = await getDUrl(file, requestConfig);
-        } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,'Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL')
+        } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,'Cannot find file. Make sure the file reference is a path inside the media directory, a valid URL or a valid DataURL')
       }
     return await this.pup(
       ({ to, file, filename, caption, quotedMsgId  }) => {
@@ -3037,7 +3035,7 @@ public async contactUnblock(id: ContactId) : Promise<boolean> {
    */
    public async createNewProduct(name : string, price : number, currency : string, images : string[], description : string, url ?: string, internalId ?: string, isHidden ?: boolean) : Promise<Product> {
     if(!Array.isArray(images)) images = [images] ;
-    images = await Promise.all(images.map(image=>ensureDUrl(image)))
+    images = await Promise.all(images.map(image=>ensureDUrl(image, {}, undefined, this._createConfig)))
     return await this.pup(
       ({name, price, currency, images, description, url, internalId, isHidden}) => WAPI.createNewProduct(name, price, currency, images, description, url, internalId, isHidden),
       { name, price, currency, images, description, url, internalId, isHidden }
@@ -4015,9 +4013,9 @@ public async getStatus(contactId: ContactId) : Promise<{
         if(isUrl(image)){
           image = await getDUrl(image)
         } else {
-          const relativePath = path.join(path.resolve(process.cwd(),image|| ''));
-          if(fs.existsSync(image) || fs.existsSync(relativePath)) {
-            image = await datauri(fs.existsSync(image)  ? image : relativePath);
+          const localFile = await readMediaFileAsDataUrl(image, this._createConfig);
+          if(localFile) {
+            image = localFile;
           } else return 'FILE_NOT_FOUND';
         } 
       }
@@ -4061,9 +4059,9 @@ public async getStatus(contactId: ContactId) : Promise<{
         //check if its a local file:
         const key = a.file ? 'file' : 'image';
         if(!isDataURL(a[key]) && !isUrl(a[key]) && !isBase64(a[key])){
-          const relativePath = path.join(path.resolve(process.cwd(),a[key]|| ''));
-          if(fs.existsSync(a[key]) || fs.existsSync(relativePath)) {
-            a[key] = await datauri(fs.existsSync(a[key])  ? a[key] : relativePath);
+          const localFile = await readMediaFileAsDataUrl(a[key], this._createConfig);
+          if(localFile) {
+            a[key] = localFile;
           } else {
             console.error('FILE_NOT_FOUND')
             throw new CustomError(ERROR_NAME.FILE_NOT_FOUND, 'FILE NOT FOUND')
@@ -4132,9 +4130,9 @@ public async getStatus(contactId: ContactId) : Promise<{
         if(isUrl(image)){
           image = await getDUrl(image)
         } else {
-          const relativePath = path.join(path.resolve(process.cwd(),image|| ''));
-          if(fs.existsSync(image) || fs.existsSync(relativePath)) {
-            image = await datauri(fs.existsSync(image)  ? image : relativePath);
+          const localFile = await readMediaFileAsDataUrl(image, this._createConfig);
+          if(localFile) {
+            image = localFile;
           } else return 'FILE_NOT_FOUND';
         } 
       }
@@ -4167,9 +4165,9 @@ public async getStatus(contactId: ContactId) : Promise<{
         if(isUrl(file)){
           file = await getDUrl(file)
         } else {
-          const relativePath = path.join(path.resolve(process.cwd(),file|| ''));
-          if(fs.existsSync(file) || fs.existsSync(relativePath)) {
-            file = await datauri(fs.existsSync(file)  ? file : relativePath);
+          const localFile = await readMediaFileAsDataUrl(file, this._createConfig);
+          if(localFile) {
+            file = localFile;
           } else return 'FILE_NOT_FOUND';
         } 
       }
