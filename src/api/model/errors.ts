@@ -64,7 +64,11 @@ export enum ERROR_NAME {
     /**
      * Label does not exist
      */
-     INVALID_LABEL = 'INVALID_LABEL'
+     INVALID_LABEL = 'INVALID_LABEL',
+    /**
+     * The URL is not an http(s) URL, or it points at a loopback, link-local, private or otherwise non-public address.
+     */
+    URL_NOT_ALLOWED = 'URL_NOT_ALLOWED'
 }
 
 /**
