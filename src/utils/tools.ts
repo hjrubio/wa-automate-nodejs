@@ -2,7 +2,6 @@ import Crypto from "crypto";
 import * as fs from 'fs'
 import * as fsp from 'fs/promises'
 import * as path from 'path';
-import datauri from 'datauri'
 import isUrl from 'is-url-superb'
 import { JsonObject } from 'type-fest';
 import { AdvancedFile, ConfigObject, CustomError, DataURL, ERROR_NAME } from '../api/model';
@@ -296,14 +295,109 @@ export const generateGHIssueLink = (config : ConfigObject, sessionInfo: SessionI
 }
 
 /**
- * If the file is a DataURL, return it. If it's a file, convert it to a DataURL. If it's a URL,
+ * The config values that decide which local files may be read and sent as media.
+ */
+export type MediaFileAccess = {
+  /**
+   * Local media files must resolve inside this directory. Defaults to `media` in the current working directory.
+   */
+  mediaDir?: string,
+  userDataDir?: string,
+}
+
+const DEFAULT_MEDIA_DIR = 'media';
+
+const isPathInside = (child: string, parent: string) : boolean => {
+  const rel = path.relative(parent, child);
+  return !!rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+const safeRealpath = async (p: string) : Promise<string | undefined> => {
+  try {
+    return await fsp.realpath(p);
+  } catch (error) {
+    return undefined;
+  }
+}
+
+/**
+ * Session data files and browser profile directories hold the credentials of the linked account and must never be sent.
+ */
+const isProtectedPath = async (realPath: string, access: MediaFileAccess) : Promise<boolean> => {
+  if(path.basename(realPath).endsWith('.data.json')) return true;
+  if(realPath.split(path.sep).some(segment => segment.startsWith('_IGNORE_'))) return true;
+  if(access?.userDataDir) {
+    const profileDir = path.resolve(process.cwd(), access.userDataDir);
+    const realProfileDir = await safeRealpath(profileDir);
+    if([profileDir, realProfileDir].some(dir => dir && (realPath === dir || isPathInside(realPath, dir)))) return true;
+  }
+  return false;
+}
+
+/**
+ * The path the kernel holds for an open file. Unlike a second lookup of the requested path, this cannot be redirected after the file is opened.
+ */
+const openedFilePath = async (handle: fsp.FileHandle) : Promise<string | undefined> => {
+  if(process.platform !== 'linux') return undefined;
+  try {
+    return await fsp.readlink(`/proc/self/fd/${handle.fd}`);
+  } catch (error) {
+    return undefined;
+  }
+}
+
+/**
+ * Reads a local file that the caller wants to send as media and returns it as a DataURL.
+ *
+ * The file has to resolve, after following symlinks, to a regular file inside the media directory and must not be a session data file or inside a browser profile directory.
+ * The file is opened once and all checks are made against the opened file, so the path cannot be swapped between the check and the read.
+ *
+ * @param file A path, relative to the current working directory or absolute
+ * @param access The media directory and profile directory config
+ * @returns The DataURL, or `undefined` if there is no such file inside the media directory
+ */
+export const readMediaFileAsDataUrl = async (file: string, access: MediaFileAccess = {}) : Promise<DataURL | undefined> => {
+  if(typeof file !== 'string' || !file) return undefined;
+  const mediaDir = path.resolve(process.cwd(), access?.mediaDir || DEFAULT_MEDIA_DIR);
+  const realMediaDir = await safeRealpath(mediaDir);
+  if(!realMediaDir) return undefined;
+  const candidate = path.resolve(process.cwd(), file);
+  if(!isPathInside(candidate, mediaDir) && !isPathInside(candidate, realMediaDir)) return undefined;
+  let handle: fsp.FileHandle;
+  try {
+    handle = await fsp.open(candidate, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+  } catch (error) {
+    return undefined;
+  }
+  try {
+    const notAllowed = () => new CustomError(ERROR_NAME.FILE_NOT_ALLOWED, 'This file is not allowed to be sent. Local files must be inside the configured media directory.');
+    const openedStat = await handle.stat({ bigint: true });
+    if(!openedStat.isFile()) throw notAllowed();
+    let realPath = await openedFilePath(handle);
+    if(!realPath) {
+      realPath = await safeRealpath(candidate);
+      if(!realPath) throw notAllowed();
+      const resolvedStat = await fsp.lstat(realPath, { bigint: true }).catch(() => undefined);
+      if(!resolvedStat || !resolvedStat.isFile() || resolvedStat.dev !== openedStat.dev || resolvedStat.ino !== openedStat.ino) throw notAllowed();
+    }
+    if(!isPathInside(realPath, realMediaDir) || await isProtectedPath(realPath, access)) throw notAllowed();
+    const data = await handle.readFile();
+    return `data:${mime.getType(candidate) || 'application/octet-stream'};base64,${data.toString('base64')}` as DataURL;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+/**
+ * If the file is a DataURL, return it. If it's a file inside the media directory, convert it to a DataURL. If it's a URL,
  * download it and convert it to a DataURL. If Base64, returns it.
  * @param {string} file - The file to be converted to a DataURL.
  * @param {AxiosRequestConfig} requestConfig - AxiosRequestConfig = {}
  * @param {string} filename - Filename with an extension so a datauri mimetype can be inferred.
+ * @param {MediaFileAccess} fileAccess - The media directory config that local files are restricted to.
  * @returns A DataURL
  */
-export const ensureDUrl = async (file : string | Buffer, requestConfig: AxiosRequestConfig = {}, filename?: string) => {
+export const ensureDUrl = async (file : string | Buffer, requestConfig: AxiosRequestConfig = {}, filename?: string, fileAccess: MediaFileAccess = {}) => {
   if(Buffer.isBuffer(file)) {
     if(!filename) {
       const { ext } = await (await ft()).fileTypeFromBuffer(file);
@@ -313,12 +407,12 @@ export const ensureDUrl = async (file : string | Buffer, requestConfig: AxiosReq
   } else
   if(!isDataURL(file) && !isBase64(file)) {
       //must be a file then
-      const relativePath = path.join(path.resolve(process.cwd(),file|| ''));
-      if(fs.existsSync(file) || fs.existsSync(relativePath)) {
-        file = await datauri(fs.existsSync(file)  ? file : relativePath);
+      const localFile = await readMediaFileAsDataUrl(file, fileAccess);
+      if(localFile) {
+        file = localFile;
       } else if(isUrl(file)){
         file = await getDUrl(file, requestConfig);
-      } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,'Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL')
+      } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,'Cannot find file. Make sure the file reference is a path inside the media directory, a valid URL or a valid DataURL')
     }
     if(!filename) {
       const { ext } = await (await ft()).fileTypeFromBuffer(Buffer.from(file.split(',')[1], 'base64'));
@@ -367,8 +461,9 @@ export function rmFileAsync(file: string) {
  * @param outfileName The ouput filename of the file
  * @param desiredOutputType The type of file output required from this function
  * @param requestConfig optional axios config if file parameter is a url
+ * @param fileAccess The media directory config that local files are restricted to
  */
-export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, desiredOutputType: keyof typeof FileOutputTypes, requestConfig ?: any ) => Promise<string | Buffer | Readable > = async (file, outfileName,  desiredOutputType, requestConfig) => {
+export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, desiredOutputType: keyof typeof FileOutputTypes, requestConfig ?: any, fileAccess ?: MediaFileAccess ) => Promise<string | Buffer | Readable > = async (file, outfileName,  desiredOutputType, requestConfig, fileAccess = {}) => {
   let inputType;
   outfileName = sanitizeAccentedChars(outfileName)
   if(typeof file == 'string') {
@@ -378,15 +473,18 @@ export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, des
      * Check if it is a path
      */
     else {
-      const relativePath = path.join(path.resolve(process.cwd(),file|| ''));
-      if(fs.existsSync(file) || fs.existsSync(relativePath)) {
-        // file = await datauri(fs.existsSync(file)  ? file : relativePath);
-        inputType = FileInputTypes.VALIDATED_FILE_PATH; 
+      /**
+       * Local files are read here, once, so later steps never look the path up again.
+       */
+      const localFile = await readMediaFileAsDataUrl(file, fileAccess);
+      if(localFile) {
+        file = await ensureDUrl(localFile, requestConfig, outfileName);
+        inputType = FileInputTypes.DATA_URL;
       } else if(isUrl(file)) inputType = FileInputTypes.URL; 
       /**
        * If not file type is determined by now then it is some sort of unidentifiable string. Throw an error.
        */
-      if(!inputType) throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,`Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL: ${file.slice(0,25)}`)
+      if(!inputType) throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,`Cannot find file. Make sure the file reference is a path inside the media directory, a valid URL or a valid DataURL: ${file.slice(0,25)}`)
     }
   } else {
     if(Buffer.isBuffer(file)) inputType = FileInputTypes.BUFFER
@@ -421,8 +519,7 @@ export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, des
       return Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName)).split(',')[1], 'base64');
       break;
     case FileOutputTypes.READ_STREAM: {
-      if(inputType === FileInputTypes.VALIDATED_FILE_PATH) return fs.createReadStream(file)
-      else if(inputType != FileInputTypes.BUFFER) file = Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName)).split(',')[1], 'base64')
+      if(inputType != FileInputTypes.BUFFER) file = Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName)).split(',')[1], 'base64')
       return Readable.from(file)
       break;
     }

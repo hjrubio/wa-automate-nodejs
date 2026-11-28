@@ -274,6 +274,11 @@ export interface ConfigObject {
      */
     sessionDataPath?: string,
     /**
+     * The directory that local files given to media methods (e.g. `sendImage`, `sendFile`, `sendImageAsSticker`) have to be in. Relative file paths are resolved against the current working directory and, after following symlinks, have to resolve to a file inside this directory. Session data files (`.data.json`) and browser profile directories can never be sent.
+     * @default `./media`
+     */
+    mediaDir?: string,
+    /**
      * Disable cors see: https://pptr.dev/#?product=Puppeteer&version=v3.0.4&show=api-pagesetbypasscspenabled If you are having an issue with sending media try to set this to true. Otherwise leave it set to false.
      * @default `false`
      */
