@@ -18,6 +18,7 @@ import { tmpdir } from 'os';
 import { Readable } from "stream";
 import { log } from "../logging/logging";
 import { import_ } from '@brillout/import'
+import { parsePublicHttpUrl, publicOnlyHttpAgent, publicOnlyHttpsAgent } from './url_guard';
 const fsconstants = fsp.constants || {
   F_OK: 0,
   R_OK: 4,
@@ -136,11 +137,17 @@ export const isDataURL: (s: string) => boolean = (s: string) =>
   !!s.match(/^data:((?:\w+\/(?:(?!;).)+)?)((?:;[\w\W]*?[^;])*),(.+)$/g);
 
 
+const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+const MAX_DOWNLOAD_REDIRECTS = 5;
+const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308];
+
 /**
  * @internal
- * A convinience method to download the buffer of a downloaded file
+ * A convinience method to download the buffer of a downloaded file.
+ *
+ * Only http(s) URLs that resolve to public addresses are fetched, including on every redirect. The request is always a GET with fixed headers and the response is capped at 100MB.
  * @param url The url
- * @param optionsOverride You can use this to override the [axios request config](https://github.com/axios/axios#request-config)
+ * @param optionsOverride Only `timeout` and a lower `maxContentLength` are honoured. The URL, method, headers and transport options cannot be overridden.
  */
 export const getBufferFromUrl: (
   url: string,
@@ -149,30 +156,44 @@ export const getBufferFromUrl: (
   url: string,
   optionsOverride: AxiosRequestConfig = {}
 ) => {
-  // eslint-disable-next-line no-useless-catch
-  try {
+  const requestedMax = Number(optionsOverride?.maxContentLength);
+  const maxContentLength = requestedMax > 0 ? Math.min(requestedMax, MAX_DOWNLOAD_BYTES) : MAX_DOWNLOAD_BYTES;
+  const requestedTimeout = Number(optionsOverride?.timeout);
+  const timeout = requestedTimeout > 0 ? requestedTimeout : 0;
+  let target = parsePublicHttpUrl(url);
+  for (let redirects = 0; ; redirects++) {
     const res = await axios({
       method: 'get',
-      url,
+      url: target.href,
       headers: {
         DNT: 1,
         'Upgrade-Insecure-Requests': 1,
       },
-      ...optionsOverride,
       responseType: 'arraybuffer',
+      adapter: 'http',
+      httpAgent: publicOnlyHttpAgent,
+      httpsAgent: publicOnlyHttpsAgent,
+      proxy: false,
+      socketPath: null,
+      maxRedirects: 0,
+      maxContentLength,
+      timeout,
+      validateStatus: status => (status >= 200 && status < 300) || REDIRECT_STATUS_CODES.includes(status),
     });
-    return [Buffer.from(res.data, 'binary'), res.headers];
-  } catch (error) {
-    throw error;
+    if (!REDIRECT_STATUS_CODES.includes(res.status)) return [Buffer.from(res.data, 'binary'), res.headers];
+    const location = res.headers?.location;
+    if (!location) throw new CustomError(ERROR_NAME.URL_NOT_ALLOWED, `Redirect from ${target.origin} has no location`);
+    if (redirects >= MAX_DOWNLOAD_REDIRECTS) throw new CustomError(ERROR_NAME.URL_NOT_ALLOWED, 'Too many redirects');
+    target = parsePublicHttpUrl(new URL(location, target).href);
   }
 };
 
 
 /**
  * @internal
- * A convinience method to download the [[DataURL]] of a file
+ * A convinience method to download the [[DataURL]] of a file. See [[getBufferFromUrl]] for which URLs are allowed.
  * @param url The url
- * @param optionsOverride You can use this to override the [axios request config](https://github.com/axios/axios#request-config)
+ * @param optionsOverride Only `timeout` and a lower `maxContentLength` are honoured.
  */
 export const getDUrl: (
   url: string,

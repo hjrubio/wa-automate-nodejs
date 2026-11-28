@@ -35,6 +35,7 @@ import PriorityQueue from 'p-queue/dist/priority-queue';
 import { MessagePreprocessors } from '../structures/preProcessors';
 import { NextFunction, Request, Response } from 'express';
 import { assertFile, processSendData, base64MimeType, ensureDUrl, FileOutputTypes, generateGHIssueLink, getDUrl, isBase64, isDataURL, now, rmFileAsync, timePromise } from '../utils/tools';
+import { assertWhatsAppMediaUrl } from '../utils/url_guard';
 import { Call } from './model/call';
 import { AdvancedButton, Button, LocationButtonBody, Section } from './model/button';
 import { JsonObject } from 'type-fest';
@@ -446,9 +447,9 @@ export class Client {
   }
 
   /**
-   * A convinience method to download the [[DataURL]] of a file
+   * A convinience method to download the [[DataURL]] of a file. Only http(s) URLs that resolve to public addresses can be downloaded.
    * @param url The url
-   * @param optionsOverride You can use this to override the [axios request config](https://github.com/axios/axios#request-config)
+   * @param optionsOverride Only `timeout` and a lower `maxContentLength` are honoured. The URL, method and headers cannot be overridden.
    * @returns `Promise<DataURL>`
    */
   public async download(url: string, optionsOverride: any = {} )  : Promise<DataURL> {
@@ -1876,7 +1877,8 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
       console.error(`\nUnable to decrypt sticker. Unlock this feature and support open-wa by getting a license: ${await this.link("v=i")}\n`)
       throw new CustomError(ERROR_NAME.STICKER_NOT_DECRYPTED,'Sticker not decrypted')
     }
-    const mediaData = await decryptMedia(m);
+    const clientUrl = assertWhatsAppMediaUrl(m.clientUrl || m.deprecatedMms3Url);
+    const mediaData = await decryptMedia({ ...m, clientUrl });
     return `data:${m.mimetype};base64,${mediaData.toString('base64')}` as DataURL
   }
 
@@ -2141,7 +2143,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
    * @param filename string xxxxx
    * @param caption string xxxxx
    * @param quotedMsgId string true_0000000000@c.us_JHB2HB23HJ4B234HJB to send as a reply to a message
-   * @param requestConfig {} By default the request is a get request, however you can override that and many other options by sending this parameter. You can read more about this parameter here: https://github.com/axios/axios#request-config
+   * @param requestConfig {} The download is always a GET request with fixed headers to a public http(s) address. Only `timeout` and a lower `maxContentLength` are honoured from this parameter.
    */
   public async sendVideoAsGif(
     to: ChatId,
@@ -2207,7 +2209,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
    * @param filename string 'video.mp4'
    * @param caption string xxxxx
    * @param quotedMsgId string true_0000000000@c.us_JHB2HB23HJ4B234HJB to send as a reply to a message
-   * @param requestConfig {} By default the request is a get request, however you can override that and many other options by sending this parameter. You can read more about this parameter here: https://github.com/axios/axios#request-config
+   * @param requestConfig {} The download is always a GET request with fixed headers to a public http(s) address. Only `timeout` and a lower `maxContentLength` are honoured from this parameter.
    * @param waitForId boolean default: false set this to true if you want to wait for the id of the message. By default this is set to false as it will take a few seconds to retrieve to the key of the message and this waiting may not be desirable for the majority of users.
    * @param ptt boolean default: false set this to true if you want to send the file as a push to talk file.
    * @param withoutPreview boolean default: false set this to true if you want to send the file without a preview (i.e as a file). This is useful for preventing auto downloads on recipient devices.
@@ -3718,7 +3720,7 @@ public async getStatus(contactId: ContactId) : Promise<{
 /** Change the icon for the group chat
  * @param groupId 123123123123_1312313123@g.us The id of the group
  * @param url'https://upload.wikimedia.org/wikipedia/commons/3/38/JPEG_example_JPG_RIP_001.jpg' The url of the image. Make sure this is a small img (128x128), otherwise it will fail.
- * @param requestConfig {} By default the request is a get request, however you can override that and many other options by sending this parameter. You can read more about this parameter here: https://github.com/axios/axios#request-config
+ * @param requestConfig {} The download is always a GET request with fixed headers to a public http(s) address. Only `timeout` and a lower `maxContentLength` are honoured from this parameter.
  * @returns boolean true if it was set, false if it didn't work. It usually doesn't work if the image file is too big.
  */
   public async setGroupIconByUrl(groupId: GroupChatId, url: string, requestConfig: AxiosRequestConfig = {}) : Promise<boolean> {
@@ -3964,7 +3966,7 @@ public async getStatus(contactId: ContactId) : Promise<{
    * Sends a sticker (including GIF) from a given URL
    * @param to: The recipient id.
    * @param url: The url of the image
-   * @param requestConfig {} By default the request is a get request, however you can override that and many other options by sending this parameter. You can read more about this parameter here: https://github.com/axios/axios#request-config
+   * @param requestConfig {} The download is always a GET request with fixed headers to a public http(s) address. Only `timeout` and a lower `maxContentLength` are honoured from this parameter.
    *
    * @returns `Promise<MessageId | boolean>`
    */
@@ -3980,7 +3982,7 @@ public async getStatus(contactId: ContactId) : Promise<{
    * @param to The recipient id.
    * @param url The url of the image
    * @param messageId The id of the message to reply to
-   * @param requestConfig {} By default the request is a get request, however you can override that and many other options by sending this parameter. You can read more about this parameter here: https://github.com/axios/axios#request-config
+   * @param requestConfig {} The download is always a GET request with fixed headers to a public http(s) address. Only `timeout` and a lower `maxContentLength` are honoured from this parameter.
    * 
    * @returns `Promise<MessageId | boolean>`
    */
@@ -4513,11 +4515,12 @@ public async getStatus(contactId: ContactId) : Promise<{
   }
 
   /**
-   * Download via the browsers authenticated session via URL.
+   * Download via the browsers authenticated session via URL. Only https URLs on WhatsApp hosts are allowed.
    * @returns base64 string (non-data url)
    */
   public async downloadFileWithCredentials(url: string) : Promise<Base64> {
     if(!url) throw new CustomError(ERROR_NAME.MISSING_URL, 'Missing URL');
+    url = assertWhatsAppMediaUrl(url);
     return await this.pup(({ url }) => WAPI.downloadFileWithCredentials(url),{url});
   }
   
