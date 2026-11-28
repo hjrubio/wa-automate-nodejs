@@ -97,6 +97,79 @@ export const without: any = (obj: JsonObject, key: string) => {
   return rest;
 };
 
+/**
+ * Compared after lowercasing and removing `-`, `_` and whitespace so that camelCase, kebab-case and snake_case variants all match.
+ */
+const SENSITIVE_CONFIG_KEYS = new Set([
+  'key',
+  'licensekey',
+  'chatwootapiaccesstoken',
+  'sessiondatabucketauth',
+  'sessiondata',
+  'session',
+  'linkcode',
+  'proxyservercredentials',
+  'devtools',
+  'browserwsendpoint',
+  'privkey',
+  'cert',
+  'requestconfig',
+  'headers',
+  'restartoncrash',
+  'wabrowserid',
+  'wasecretbundle',
+  'watoken1',
+  'watoken2',
+]);
+
+const SENSITIVE_CONFIG_KEY_PATTERN = /password|passwd|passphrase|^pass$|secret|token|credential|cookie|signature|apikey|accesskey|privatekey|^auth(orization)?$/;
+
+const isSensitiveConfigKey = (key: string): boolean => {
+  const normalized = key.toLowerCase().replace(/[-_\s]/g, '');
+  return SENSITIVE_CONFIG_KEYS.has(normalized) || SENSITIVE_CONFIG_KEY_PATTERN.test(normalized);
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+/**
+ * Returns a deep copy of a config object with credentials, keys, tokens and session material removed at every depth.
+ *
+ * Any config that may be returned to an API caller or sent off-host must pass through this first. Non-plain objects (class instances such as agents) are dropped because their contents cannot be inspected safely.
+ */
+export const scrubConfig = (config: ConfigObject): ConfigObject => {
+  const seen = new WeakMap<object, unknown>();
+  const scrub = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      if (seen.has(value)) return seen.get(value);
+      const out: unknown[] = [];
+      seen.set(value, out);
+      value.forEach(item => {
+        const scrubbed = scrub(item);
+        if (scrubbed !== undefined) out.push(scrubbed);
+      });
+      return out;
+    }
+    if (isPlainObject(value)) {
+      if (seen.has(value)) return seen.get(value);
+      const out: Record<string, unknown> = {};
+      seen.set(value, out);
+      Object.keys(value).forEach(k => {
+        if (isSensitiveConfigKey(k)) return;
+        const scrubbed = scrub(value[k]);
+        if (scrubbed !== undefined) out[k] = scrubbed;
+      });
+      return out;
+    }
+    if (value !== null && typeof value === 'object') return undefined;
+    return value;
+  };
+  return (scrub(config || {}) || {}) as ConfigObject;
+};
+
 export const camelize: (str: string) => string = (str: string) => {
   const arr = str.split('-');
   const capital = arr.map((item, index) =>

@@ -75,7 +75,8 @@ const AUTO_DECRYPT_SAVE: MessagePreProcessor = async (message: Message, client: 
 
 const UPLOAD_CLOUD: MessagePreProcessor = async (message: Message, client: Client, alreadyBeingProcessed ?: boolean) => {
   if (message?.deprecatedMms3Url && message.mimetype) {
-    const {cloudUploadOptions} = client.getConfig();
+    // getConfig() scrubs credentials, so the upload credentials are read from the unscrubbed config.
+    const {cloudUploadOptions} = client["_createConfig"];
     if(message.fromMe && (cloudUploadOptions.ignoreHostAccount || process.env.OW_CLOUD_IGNORE_HOST)) return message;
     if(!uploadQueue) {
       uploadQueue = new PQueue({ concurrency: 2, interval: 1000, carryoverConcurrencyCount: true, intervalCap: 2 });

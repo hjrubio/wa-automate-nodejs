@@ -34,7 +34,7 @@ import { Listener } from 'eventemitter2';
 import PriorityQueue from 'p-queue/dist/priority-queue';
 import { MessagePreprocessors } from '../structures/preProcessors';
 import { NextFunction, Request, Response } from 'express';
-import { assertFile, processSendData, base64MimeType, ensureDUrl, FileOutputTypes, generateGHIssueLink, getDUrl, isBase64, isDataURL, now, rmFileAsync, timePromise } from '../utils/tools';
+import { assertFile, processSendData, base64MimeType, ensureDUrl, FileOutputTypes, generateGHIssueLink, getDUrl, isBase64, isDataURL, now, rmFileAsync, scrubConfig, timePromise } from '../utils/tools';
 import { Call } from './model/call';
 import { AdvancedButton, Button, LocationButtonBody, Section } from './model/button';
 import { JsonObject } from 'type-fest';
@@ -563,22 +563,12 @@ export class Client {
   }
 
   /**
-   * Get the config which was used to set up the client. Sensitive details (like devTools username and password, and browserWSEndpoint) are scrubbed
+   * Get the config which was used to set up the client. Sensitive details (API key, license key, access tokens, cloud/proxy/devtools credentials, webhook request configs, session data and browserWSEndpoint) are scrubbed
    * 
-   * @returns SessionInfo
+   * @returns ConfigObject
    */
   public getConfig() : ConfigObject {
-    /* eslint-disable */
-    const {
-      devtools,
-      browserWSEndpoint,
-      sessionData,
-      proxyServerCredentials,
-      restartOnCrash,
-      ...rest
-    } = this._createConfig;
-    /* eslint-enable */
-    return rest
+    return scrubConfig(this._createConfig)
   }
 
 
@@ -2075,7 +2065,10 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
     const {data} = await axios.post('https://openwa.dev/groupId-check', {
       groupChatId,
       sessionInfo: this.getSessionInfo(),
-      config: this.getConfig()
+      config: {
+        ...this.getConfig(),
+        licenseKey: this._createConfig?.licenseKey
+      }
     })
     if(data.unsafe) console.warn(`${groupChatId} is marked as unsafe` )
     return data.err || data.unsafe;
@@ -4083,7 +4076,10 @@ public async getStatus(contactId: ContactId) : Promise<{
         const {data} = await axios.post(url, {
           ...a,
         sessionInfo,
-        config: this.getConfig()
+        config: {
+          ...this.getConfig(),
+          licenseKey: this._createConfig?.licenseKey
+        }
       },{
         maxBodyLength: 20000000, // 20mb request file limit
         maxContentLength: 1500000 // 1.5mb response body limit
