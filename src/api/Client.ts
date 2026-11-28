@@ -1920,28 +1920,34 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
      * 6. *Unlink/rm the tempfile
      * 7. Return the ID of the WAPI.sendImage function.
      */
-    const [[inputElementId, inputElement], fileAsLocalTemp] = await Promise.all([
-      (async ()=>{
-        const inputElementId = await this._page.evaluate(()=>WAPI.createTemporaryFileInput());
-        const inputElement = await this._page.$(`#${inputElementId}`);
-        return [inputElementId, inputElement];
-      })(),
-      assertFile(file, filename, FileOutputTypes.TEMP_FILE_PATH as any,requestConfig || {})
-    ])
-    //@ts-ignore
-    await inputElement.uploadFile(fileAsLocalTemp as string);
-    file = inputElementId;
-    
-    /**
-     * Old method of asserting that the file be a data url - cons = time wasted serializing/deserializing large file to and from b64.
-     */
-    // file = await assertFile(file, filename, FileOutputTypes.DATA_URL as any,requestConfig || {}) as string
+    const tempFilePromise = assertFile(file, filename, FileOutputTypes.TEMP_FILE_PATH as any,requestConfig || {})
+    let res;
+    try {
+      const [[inputElementId, inputElement], fileAsLocalTemp] = await Promise.all([
+        (async ()=>{
+          const inputElementId = await this._page.evaluate(()=>WAPI.createTemporaryFileInput());
+          const inputElement = await this._page.$(`#${inputElementId}`);
+          return [inputElementId, inputElement];
+        })(),
+        tempFilePromise
+      ])
+      //@ts-ignore
+      await inputElement.uploadFile(fileAsLocalTemp as string);
+      file = inputElementId;
 
-    const res = await this.pup(
-      ({ to, file, filename, caption, quotedMsgId, waitForId, ptt, withoutPreview, hideTags, viewOnce}) =>  WAPI.sendImage(file, to, filename, caption, quotedMsgId, waitForId, ptt, withoutPreview, hideTags, viewOnce),
-      { to, file, filename, caption, quotedMsgId, waitForId, ptt, withoutPreview, hideTags, viewOnce}
-    )
-    if(fileAsLocalTemp) await rmFileAsync(fileAsLocalTemp as string)
+      /**
+       * Old method of asserting that the file be a data url - cons = time wasted serializing/deserializing large file to and from b64.
+       */
+      // file = await assertFile(file, filename, FileOutputTypes.DATA_URL as any,requestConfig || {}) as string
+
+      res = await this.pup(
+        ({ to, file, filename, caption, quotedMsgId, waitForId, ptt, withoutPreview, hideTags, viewOnce}) =>  WAPI.sendImage(file, to, filename, caption, quotedMsgId, waitForId, ptt, withoutPreview, hideTags, viewOnce),
+        { to, file, filename, caption, quotedMsgId, waitForId, ptt, withoutPreview, hideTags, viewOnce}
+      )
+    } finally {
+      const fileAsLocalTemp = await tempFilePromise.catch(() => undefined)
+      if(fileAsLocalTemp) await rmFileAsync(fileAsLocalTemp as string).catch(() => undefined)
+    }
     if(err.includes(res)) console.error(res);
     return (err.includes(res) ? false : res)  as MessageId | boolean;
   }
