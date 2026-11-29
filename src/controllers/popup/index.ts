@@ -7,6 +7,7 @@ import open from 'open';
 import getPort from 'get-port';
 import commandExists from 'command-exists';
 import http from 'http'
+import crypto from 'crypto'
 import { processSendData } from "../../utils/tools";
 import { log } from "../../logging/logging";
 
@@ -25,7 +26,20 @@ let io,
     app,
     gClient,
     PORT,
-    server;
+    server,
+    popupToken : string;
+
+/**
+ * The popup exposes the live pairing QR code, so every request for it must carry the random token generated when the server starts.
+ */
+const isAuthorized = (candidate: unknown) : boolean => {
+    if (!popupToken || typeof candidate !== 'string') return false;
+    const expected = Buffer.from(popupToken);
+    const given = Buffer.from(candidate);
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+const popupUrl = (qrPopUpOnly?: boolean) : string => `http://localhost:${PORT}${qrPopUpOnly ? '/qr' : '/'}?token=${popupToken}`;
 
     const setUpApp = async () => {
     express = (await import('express')).default
@@ -38,7 +52,11 @@ let io,
     
     
     app.get('/qr', function(req, res) {  
-        const {sessionId} = req.query;
+        const {sessionId, token} = req.query;
+        if (!isAuthorized(token)) {
+            res.writeHead(401, { 'Content-Type': 'text/plain' });
+            return res.end('Unauthorized');
+        }
         const qr = sessionId ? currentQrCodes[sessionId] || currentQrCodes.latest : currentQrCodes.latest
         res.writeHead(200, { 'Content-Type': 'image/png' })
         res.write(Buffer.from(qr.replace('data:image/png;base64,', ''), 'base64'), 'utf8');
@@ -76,12 +94,15 @@ export async function popup(config: ConfigObject) : Promise<string> {
      * There should only be one instance of this open. If the server is already running, respond with the address.
      */
 
-    if (server) return `http://localhost:${PORT}`;
-    PORT = await getPort({ host: 'localhost', port: typeof preferredPort == 'number' ? [preferredPort, 7000, 7001, 7002] : [7000, 7001, 7002] });
-    log.info(`popup port set to ${PORT}`)
+    if (server) return popupUrl(config?.qrPopUpOnly);
+    const host = config?.popupHost || '127.0.0.1';
+    PORT = await getPort({ host, port: typeof preferredPort == 'number' ? [preferredPort, 7000, 7001, 7002] : [7000, 7001, 7002] });
+    log.info(`popup port set to ${PORT} on ${host}`)
+    popupToken = crypto.randomBytes(32).toString('hex');
     server = http.createServer(app);  
     if(!config?.qrPopUpOnly) {
         io = new Server(server)
+        io.use((socket, next) => isAuthorized(socket.handshake.auth?.token) ? next() : next(new Error('Unauthorized')));
         io.on('connection', function (client) {
             gClient = client;
             gClient.send({ data: 'CONNECTED', sessionId: config?.sessionId || 'session', namespace: 'SOCKET' })
@@ -95,24 +116,25 @@ export async function popup(config: ConfigObject) : Promise<string> {
             delete serverSockets[key];
         });
     });
-    server.listen(PORT);
+    server.listen(PORT, host);
     processSendData({port:PORT})
     const os = osName();
     const appName = os.includes('macOS') ? 'google chrome' : os.includes('Windows') ? 'chrome' : 'google-chrome';
     const hasChrome = await commandExists(appName).then(()=>true).catch(()=>false);
-    if(hasChrome){
-        if(!config?.inDocker) await open(`http://localhost:${PORT}${config?.qrPopUpOnly?`/qr`:``}`, { app: {
+    if(hasChrome && !config?.inDocker) await open(popupUrl(config?.qrPopUpOnly), { app: {
         name: config?.executablePath || appName,    
-        arguments: [ '--incognito']}, allowNonzeroExitCode: true}).catch(()=>{return;}); else return `http://localhost:${PORT}`;
-    } else return `http://localhost:${PORT}${config?.qrPopUpOnly ? '/qr' : ''}`;
-
-    return `http://localhost:${PORT}${config?.qrPopUpOnly ? '/qr' : ''}`
+        arguments: [ '--incognito']}, allowNonzeroExitCode: true}).catch(()=>{return;});
+    return popupUrl(config?.qrPopUpOnly)
 }
 
 export const closeHttp = async () : Promise<void> => {
     if(!server) return;
+    popupToken = undefined;
   for (const key in serverSockets) {
     serverSockets[key].destroy();
   }
-    return await new Promise(resolve => server.close(resolve))
+    const closing = server;
+    server = undefined;
+    gClient = undefined;
+    return await new Promise(resolve => closing.close(resolve))
 }

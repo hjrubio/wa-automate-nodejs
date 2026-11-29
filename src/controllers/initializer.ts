@@ -126,7 +126,7 @@ export async function create(config: AdvancedConfig | ConfigObject = {}): Promis
     const {popup} = await import('./popup')
     const popupaddr = await popup(config);
     console.log(`You can also authenticate the session at: ${popupaddr}`)
-    log.info(`You can also authenticate the session at: ${popupaddr}`)
+    log.info(`You can also authenticate the session at: ${popupaddr.split('?')[0]}`)
   }
   if (!sessionId) sessionId = 'session';
   const spinner = new Spin(sessionId, 'STARTUP', config?.disableSpins);
