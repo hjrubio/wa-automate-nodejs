@@ -583,6 +583,7 @@ export class Client {
 
 
   private async pup(pageFunction:EvaluateFunc<any>, ...args) {
+    if(typeof pageFunction !== 'function') throw new TypeError('pup only accepts a function');
     const invocation_id =  uuidv4().slice(-5);
     const {safeMode, callTimeout, idCorrection, logging} = this._createConfig;
     let _t : number;
@@ -1436,8 +1437,10 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
    */
   public async isPhoneDisconnected() : Promise<boolean> {
     const phoneNotConnected: string = await this._page.evaluate(()=>WAPI.getLocaledString('active Internet connection'));
-    //@ts-ignore
-    return await this.pup(`!![...document.querySelectorAll("div")].find(e=>{return e.innerHTML.toLowerCase().includes("${phoneNotConnected.toLowerCase()}")})`)
+    return await this.pup(
+      (text: string) => !![...document.querySelectorAll("div")].find(e=>e.innerHTML.toLowerCase().includes(text)),
+      phoneNotConnected.toLowerCase()
+    ) as boolean;
   }
 
   /**
