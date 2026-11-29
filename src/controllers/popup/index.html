@@ -66,6 +66,7 @@
 
     var Application = function () {
       var sessions = [];
+      var pageBase = window.location.origin + window.location.pathname.replace(/\/$/, '');
       function c() {
         var n = $('.c').attr('id');
         var c = n;
@@ -104,7 +105,7 @@
           $(`#${message.sessionId} .qr`)[0].src = message.data
         }
         if (message.namespace === "ready") {
-          const link = (message.data || location.href.substring(0, location.href.length - 1)) + "/api-docs/"
+          const link = (message.data || pageBase) + "/api-docs/"
           $(`#${message.sessionId} .log`).html(`${$(`#${message.sessionId} .log`).html()} API Explorer: <a href="${link}" target="_blank"   >${link}</a>\n You may need to refresh the page. and wait <span class="c" id="5"></span> seconds. <br><br><br><br>`);
           // Start
           c();
@@ -118,8 +119,10 @@
       const socketUrl = window.location.origin
       const fallback = `${window.location.origin}${window.location.pathname.split('/').filter(x => !x.includes('.')).join('/')}`;
       const isReverseProxied = window.location.pathname.split('/').includes('api')
+      const auth = { token: new URLSearchParams(window.location.search).get('token') }
       let socket = io(socketUrl, {
-        path: isReverseProxied ? `${window.location.pathname.replace(/\/$/, '')}/socket.io` : `/socket.io`
+        path: isReverseProxied ? `${window.location.pathname.replace(/\/$/, '')}/socket.io` : `/socket.io`,
+        auth
       });
 
       socket.io.reconnectionAttempts(3)
@@ -135,7 +138,8 @@
           ...Object.entries(socket._callbacks)
         ]
         socket = io(fallback, {
-        path: isReverseProxied ? `${window.location.pathname.replace(/\/$/, '')}/socket.io` : `/socket.io`
+        path: isReverseProxied ? `${window.location.pathname.replace(/\/$/, '')}/socket.io` : `/socket.io`,
+        auth
         });
 
         callbacks.map(([key, callbacks]) => callbacks.map(cb => socket.on(`${key.replace('$', '')}`, cb)))
@@ -148,7 +152,7 @@
       socket.on('disconnect', (reason) => {
         sessions.map(sessionId => consume({
           sessionId,
-          data: `Connection to the launch logs socket is now closed. You can now close this window or go to the api docs ${window.location.href}/api-docs/`,
+          data: `Connection to the launch logs socket is now closed. You can now close this window or go to the api docs ${pageBase}/api-docs/`,
           namespace: 'SOCKET'
         }));
         socket.close();

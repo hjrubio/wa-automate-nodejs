@@ -449,15 +449,24 @@ export interface ConfigObject {
      * 
      * You can also get the QR code png at (if localhost and port 3000):
      * 
-     * `http://localhost:3000/qr`
+     * `http://localhost:3000/qr?token=[token]`
      * 
      * or if you have multiple session:
      * 
-     *  `http://localhost:3000/qr?sessionId=[sessionId]`
+     *  `http://localhost:3000/qr?sessionId=[sessionId]&token=[token]`
+     * 
+     * The `token` is generated randomly every time the popup server starts and is included in the url that is opened/logged at launch. Requests without it are rejected.
+     * 
+     * By default the popup server only listens on `127.0.0.1`. See [popupHost](#popuphost) to expose it on other interfaces.
      * 
      * @default `false | 3000`
      */
     popup?: boolean | number;
+    /**
+     * The interface the popup server listens on. Set this to `0.0.0.0` (e.g. inside docker) only if the popup needs to be reachable from other machines. The QR code still requires the token from the popup url.
+     * @default `127.0.0.1`
+     */
+    popupHost?: string;
     /**
      * This needs to be used in conjuction with `popup`, if `popup` is not true or a number (representing a desired port) then this will not work.
      * 
