@@ -17,6 +17,7 @@ import helmet from "helmet";
 import { tunnel } from "cloudflared";
 
 import { spawn } from 'child_process';
+import { timingSafeEqual } from 'crypto';
 import { createCustomDomainTunnel } from './integrations/cloudflare';
 
 export const app = express();
@@ -108,20 +109,41 @@ export const enableCORSRequests : (cliConfig : cliFlags) => void = async (cliCon
     app.use(cors(typeof cliConfig.cors === 'object' && cliConfig.cors));
 }
 
+const requireApiKey = (cliConfig : cliFlags) : string => {
+    const key = cliConfig.key;
+    if (typeof key !== 'string' || !key) throw new Error('An api key is required to expose the EASY API');
+    return key;
+}
+
+const apiKeyMatches = (expected : string, candidate : unknown) : boolean => {
+    if (typeof candidate !== 'string' || !candidate) return false;
+    const a = Buffer.from(candidate);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const isUnderPath = (reqPath : string, prefix : string) : boolean => reqPath === prefix || reqPath.startsWith(`${prefix}/`);
+
+/**
+ * The docs and stats UIs only serve GET requests (swagger-stats performs its own auth).
+ */
+const isPublicDocsRequest = (req : express.Request) : boolean => (req.method === 'GET' || req.method === 'HEAD') && (isUnderPath(req.path, '/api-docs') || isUnderPath(req.path, '/swagger-stats'));
+
+const API_KEY_VERIFIED = Symbol('owaApiKeyVerified');
+
+export const isApiKeyVerified = (req : express.Request) : boolean => req[API_KEY_VERIFIED] === true;
+
 export const setupAuthenticationLayer : (cliConfig : cliFlags) => void = (cliConfig : cliFlags) => {
+    const key = requireApiKey(cliConfig);
     app.use((req, res, next) => {
         if (req.path === '/' && req.method === 'GET') return res.redirect('/api-docs/');
-        if (req.path.startsWith('/api-docs') || req.path.startsWith('/swagger-stats')) {
+        const apiKey = req.get('key') || req.get('api_key')
+        if (apiKeyMatches(key, apiKey) || (req.path.includes('chatwoot') && apiKeyMatches(key, req.query['api_key']))) {
+            req[API_KEY_VERIFIED] = true;
             return next();
         }
-        const apiKey = req.get('key') || req.get('api_key')
-        if (req.path.includes('chatwoot') && req.query['api_key'] && req.query['api_key'] == cliConfig.key) {
-            next();
-        } else if (!apiKey || apiKey !== cliConfig.key) {
-            res.status(401).json({ error: 'unauthorised' })
-        } else {
-            next()
-        }
+        if (isPublicDocsRequest(req)) return next();
+        res.status(401).json({ error: 'unauthorised' })
     })
 }
 
@@ -441,13 +463,12 @@ export const setupSocketServer : (cliConfig, client : Client) => Promise<void> =
               methods: ["GET", "POST"],
         },
     } : null
+    const key = requireApiKey(cliConfig);
     const io = socketServerOptions ? new Server(server, socketServerOptions) : new Server(server);
-    if (cliConfig.key) {
-        io.use((socket, next) => {
-            if (socket.handshake.auth["apiKey"] == cliConfig.key) next()
-            else next(new Error("Authentication error"));
-        });
-    }
+    io.use((socket, next) => {
+        if (apiKeyMatches(key, socket.handshake.auth?.["apiKey"])) next()
+        else next(new Error("Authentication error"));
+    });
     io.on("connection", (socket) => {
         console.log("Connected to socket:", socket.id)
         socket.on('disconnect', (reason : string) => {
