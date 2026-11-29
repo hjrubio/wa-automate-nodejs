@@ -27,6 +27,7 @@ import { Label } from './model/label';
 import { defaultProcessOptions, Mp4StickerConversionProcessOptions, StickerMetadata } from './model/media';
 import { getAndInjectLicense, getAndInjectLivePatch, getLicense } from "../controllers/patch_manager";
 import { SimpleListener } from './model/events';
+import { getEasyApiMethod } from './easy-api-methods';
 import { AwaitMessagesOptions, Collection, CollectorFilter, CollectorOptions } from '../structures/Collector';
 import { MessageCollector } from '../structures/MessageCollector';
 import { injectInitPatch } from '../controllers/init_patch';
@@ -4652,17 +4653,18 @@ public async getStatus(contactId: ContactId) : Promise<{
       let {args} = rb
       const m = rb?.method || methodFromPath;
       log.info(`MDLWR - ${m} : ${JSON.stringify(rb || {})}`)
-      let methodRequiresArgs = false
-      if(args && !Array.isArray(args)) {
-        const methodArgs = parseFunction().parse(this[m]).args
-        log.info(`methodArgs: ${methodArgs}`)
-        if(methodArgs?.length > 0) methodRequiresArgs = true;
-        args = methodArgs.map(argName=> args[argName]);
-      }
-      else if(!args) args = [];
-      if(this[m]){
+      const method = getEasyApiMethod(this, m);
+      if(method){
+        let methodRequiresArgs = false
+        if(args && !Array.isArray(args)) {
+          const methodArgs = parseFunction().parse(method).args
+          log.info(`methodArgs: ${methodArgs}`)
+          if(methodArgs?.length > 0) methodRequiresArgs = true;
+          args = methodArgs.map(argName=> args[argName]);
+        }
+        else if(!args) args = [];
         try {
-        const response = await this[m](...args);
+        const response = await method.apply(this, args);
         let success = true;
         if(typeof response == 'string' && (response.startsWith("Error") || response.startsWith("ERROR"))) success = false
         return res.send({

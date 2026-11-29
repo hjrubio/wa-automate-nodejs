@@ -8,6 +8,7 @@ import swaggerUi from 'swagger-ui-express';
 import { default as axios } from 'axios'
 import parseFunction from 'parse-function';
 import { Client, ev, SimpleListener, ChatId, Message, log } from '..';
+import { getEasyApiMethod } from '../api/easy-api-methods';
 import qs from 'qs';
 import * as fs from 'fs';
 import { convert } from 'xmlbuilder2';
@@ -471,24 +472,25 @@ export const setupSocketServer : (cliConfig, client : Client) => Promise<void> =
             }
 
             
-            if (client[m as string]) {
+            const method = getEasyApiMethod(client, m);
+            if (method) {
                 if (m.startsWith("on") && callbacks[0]) {
                     //there should only be one instance of the socket callback per listener
                     if(!socketListenerCallbacks[socket.id]) socketListenerCallbacks[socket.id] = {}
                         const callback = x => socket.emit(m, x)
                         let listenerSet = true;
                         if(!existingListeners.includes(m)){
-                            listenerSet = await client[m](async data=> Promise.all(getCallbacks(m).map(fn=>fn(data))))
+                            listenerSet = await method.call(client, async data=> Promise.all(getCallbacks(m).map(fn=>fn(data))))
                             existingListeners.push(m)
                         }
                         callbacks[0](listenerSet)
                     socketListenerCallbacks[socket.id][m] = callback
                 } else {
                     let { args } = objs[0]
-                    if (args && !Array.isArray(args)) args = parseFunction().parse(client[m]).args.map(argName => args[argName]);
+                    if (args && !Array.isArray(args)) args = parseFunction().parse(method).args.map(argName => args[argName]);
                     else if (!args) args = [];
                     try {
-                        const data = await client[m](...args)
+                        const data = await method.apply(client, args)
                         callbacks[0](data)
                     } catch (error) {
                         callbacks[0]({error: {
