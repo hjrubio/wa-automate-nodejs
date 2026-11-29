@@ -35,6 +35,7 @@ import PriorityQueue from 'p-queue/dist/priority-queue';
 import { MessagePreprocessors } from '../structures/preProcessors';
 import { NextFunction, Request, Response } from 'express';
 import { assertFile, processSendData, base64MimeType, ensureDUrl, FileOutputTypes, generateGHIssueLink, getDUrl, isBase64, isDataURL, now, rmFileAsync, timePromise } from '../utils/tools';
+import { assertOutboundUrl, OutboundPolicy, outboundRequestConfig, sanitizeRequestConfig } from '../utils/outbound';
 import { Call } from './model/call';
 import { AdvancedButton, Button, LocationButtonBody, Section } from './model/button';
 import { JsonObject } from 'type-fest';
@@ -328,6 +329,10 @@ export class Client {
   }[] = [];
   private _registeredPageListeners : (keyof PageEvent)[] = [];
   private _onLogoutCallbacks : any[] = [];
+
+  private _outboundPolicy() : OutboundPolicy {
+    return { allowedHosts: this._createConfig?.allowedOutboundHosts };
+  }
   private _queues: {
     [key in SimpleListener] ?: PQueue
   } = {};
@@ -452,7 +457,7 @@ export class Client {
    * @returns `Promise<DataURL>`
    */
   public async download(url: string, optionsOverride: any = {} )  : Promise<DataURL> {
-    return await getDUrl(url, optionsOverride)
+    return await getDUrl(url, optionsOverride, this._outboundPolicy())
   } 
 
 
@@ -1670,7 +1675,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
       if(typeof body == "string" && fs.existsSync(body) || fs.existsSync(relativePath)) {
         body = await datauri(fs.existsSync(body)  ? body : relativePath);
       } else if(typeof body == "string" && isUrl(body)){
-        body = await getDUrl(body);
+        body = await getDUrl(body, {}, this._outboundPolicy());
       } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,`Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL: ${body.slice(0,25)}`)
     } else if(typeof body == "string" && (body.includes("data:") && body.includes("undefined") || body.includes("application/octet-stream") && filename && mime.lookup(filename))) {
       body = `data:${mime.lookup(filename)};base64,${(body as string).split(',')[1]}`
@@ -1926,7 +1931,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
         const inputElement = await this._page.$(`#${inputElementId}`);
         return [inputElementId, inputElement];
       })(),
-      assertFile(file, filename, FileOutputTypes.TEMP_FILE_PATH as any,requestConfig || {})
+      assertFile(file, filename, FileOutputTypes.TEMP_FILE_PATH as any,requestConfig || {}, this._outboundPolicy())
     ])
     //@ts-ignore
     await inputElement.uploadFile(fileAsLocalTemp as string);
@@ -1982,7 +1987,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
     try {
       linkData = (await axios.get(`${this._createConfig?.linkParser || "https://link.openwa.cloud/api"}?url=${url}`)).data;
       log.info("Got link data")
-      if(!thumbnail) thumb = await getDUrl(linkData.image);
+      if(!thumbnail) thumb = await getDUrl(linkData.image, {}, this._outboundPolicy());
     } catch (error) {
       console.error(error)
     }
@@ -2158,7 +2163,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
         if(fs.existsSync(file) || fs.existsSync(relativePath)) {
           file = await datauri(fs.existsSync(file)  ? file : relativePath);
         } else if(isUrl(file)){
-          file = await getDUrl(file, requestConfig);
+          file = await getDUrl(file, requestConfig, this._outboundPolicy());
         } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,'Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL')
       }
     return await this.pup(
@@ -2185,7 +2190,7 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
     if (n) {
       const r = `https://i.giphy.com/${n[1]}.mp4`;
       const filename = `${n[1]}.mp4`
-      const dUrl = await getDUrl(r);
+      const dUrl = await getDUrl(r, {}, this._outboundPolicy());
       return await this.pup(
         ({ to, dUrl, filename, caption }) => {
           WAPI.sendVideoAsGif(dUrl, to, filename, caption);
@@ -3037,7 +3042,7 @@ public async contactUnblock(id: ContactId) : Promise<boolean> {
    */
    public async createNewProduct(name : string, price : number, currency : string, images : string[], description : string, url ?: string, internalId ?: string, isHidden ?: boolean) : Promise<Product> {
     if(!Array.isArray(images)) images = [images] ;
-    images = await Promise.all(images.map(image=>ensureDUrl(image)))
+    images = await Promise.all(images.map(image=>ensureDUrl(image, {}, undefined, this._outboundPolicy())))
     return await this.pup(
       ({name, price, currency, images, description, url, internalId, isHidden}) => WAPI.createNewProduct(name, price, currency, images, description, url, internalId, isHidden),
       { name, price, currency, images, description, url, internalId, isHidden }
@@ -3724,7 +3729,7 @@ public async getStatus(contactId: ContactId) : Promise<{
   public async setGroupIconByUrl(groupId: GroupChatId, url: string, requestConfig: AxiosRequestConfig = {}) : Promise<boolean> {
     // eslint-disable-next-line no-useless-catch
     try {
-      const base64 = await getDUrl(url, requestConfig);
+      const base64 = await getDUrl(url, requestConfig, this._outboundPolicy());
        return await this.setGroupIcon(groupId,base64);
      } catch(error) {
        throw error;
@@ -3969,7 +3974,7 @@ public async getStatus(contactId: ContactId) : Promise<{
    * @returns `Promise<MessageId | boolean>`
    */
   public async sendStickerfromUrl(to: ChatId, url: string, requestConfig: AxiosRequestConfig = {}, stickerMetadata ?: StickerMetadata) : Promise<string | MessageId | boolean> {
-      const base64 = await getDUrl(url, requestConfig);
+      const base64 = await getDUrl(url, requestConfig, this._outboundPolicy());
       return await this.sendImageAsSticker(to, base64, stickerMetadata);
   }
 
@@ -3985,7 +3990,7 @@ public async getStatus(contactId: ContactId) : Promise<{
    * @returns `Promise<MessageId | boolean>`
    */
   public async sendStickerfromUrlAsReply(to: ChatId, url: string, messageId: MessageId, requestConfig: AxiosRequestConfig = {}, stickerMetadata ?: StickerMetadata): Promise<MessageId | boolean>  {
-    const dUrl = await getDUrl(url, requestConfig);
+    const dUrl = await getDUrl(url, requestConfig, this._outboundPolicy());
     const processingResponse = await this.prepareWebp(dUrl, stickerMetadata);
     if(!processingResponse) return false;
     const {webpBase64, metadata} = processingResponse;
@@ -4013,7 +4018,7 @@ public async getStatus(contactId: ContactId) : Promise<{
       if(!isDataURL(image) && !isBase64(image)) {
         //must be a file then
         if(isUrl(image)){
-          image = await getDUrl(image)
+          image = await getDUrl(image, {}, this._outboundPolicy())
         } else {
           const relativePath = path.join(path.resolve(process.cwd(),image|| ''));
           if(fs.existsSync(image) || fs.existsSync(relativePath)) {
@@ -4130,7 +4135,7 @@ public async getStatus(contactId: ContactId) : Promise<{
       if(!isDataURL(image) && !isBase64(image)) {
         //must be a file then
         if(isUrl(image)){
-          image = await getDUrl(image)
+          image = await getDUrl(image, {}, this._outboundPolicy())
         } else {
           const relativePath = path.join(path.resolve(process.cwd(),image|| ''));
           if(fs.existsSync(image) || fs.existsSync(relativePath)) {
@@ -4165,7 +4170,7 @@ public async getStatus(contactId: ContactId) : Promise<{
       if(!isDataURL(file) && !isBase64(file)) {
         //must be a file then
         if(isUrl(file)){
-          file = await getDUrl(file)
+          file = await getDUrl(file, {}, this._outboundPolicy())
         } else {
           const relativePath = path.join(path.resolve(process.cwd(),file|| ''));
           if(fs.existsSync(file) || fs.existsSync(relativePath)) {
@@ -4330,7 +4335,7 @@ public async getStatus(contactId: ContactId) : Promise<{
     try {
       linkData = (await axios.get(`${this._createConfig?.linkParser || "https://link.openwa.cloud/api"}?url=${url}`)).data;
       log.info("Got link data")
-      if(!thumbnail) thumb = await getDUrl(linkData.image);
+      if(!thumbnail) thumb = await getDUrl(linkData.image, {}, this._outboundPolicy());
     } catch (error) {
       console.error(error)
     }
@@ -4796,12 +4801,11 @@ public async getStatus(contactId: ContactId) : Promise<{
             url,
             requestConfig}) => {
               const whStart = now();
-              return axios({
+              return Promise.resolve().then(() => axios(outboundRequestConfig(url, requestConfig, this._outboundPolicy(), {
                 method: 'post',
-                url,
                 data: this.prepEventData(_data,event as SimpleListener,{webhook_id:id}),
-                ...requestConfig
-              })
+                maxRedirects: 0
+              })))
               .then(({status})=>{
                 const t = (now() - whStart).toFixed(0);
                 log.info("Client Webhook", event, status, t)
@@ -4819,11 +4823,13 @@ public async getStatus(contactId: ContactId) : Promise<{
    * 
    * @param url The webhook url
    * @param events An array of [[SimpleListener]] enums or `all` (to register all possible listeners)
-   * @param requestConfig {} By default the request is a post request, however you can override that and many other options by sending this parameter. You can read more about this parameter here: https://github.com/axios/axios#request-config
+   * @param requestConfig {} Extra [axios request config](https://github.com/axios/axios#request-config) for the webhook request, e.g. `auth` or `headers`. Only `auth`, `headers`, `params`, `timeout`, `maxContentLength` and `maxBodyLength` are used; the url, method, body, proxy and connection settings cannot be overridden.
    * @param concurrency the amount of concurrent requests to be handled by the built in queue. Default is 5.
    * @returns A webhook object. This will include a webhook ID and an array of all successfully registered Listeners.
    */
   public async registerWebhook(url: string, events : SimpleListener[] | 'all', requestConfig: AxiosRequestConfig = {}, concurrency = 5) : Promise<Webhook | false> {
+    const webhookUrl = assertOutboundUrl(url, this._outboundPolicy()).href;
+    const webhookRequestConfig = sanitizeRequestConfig(requestConfig);
     if(!this._webhookQueue) this._webhookQueue = new PQueue({ concurrency });
     const validListeners = await this._setupWebhooksOnListeners(events)
     const id = uuidv4()
@@ -4831,9 +4837,9 @@ public async getStatus(contactId: ContactId) : Promise<{
       this._registeredWebhooks[id] = {
         id,
         ts: Date.now(),
-        url, 
+        url: webhookUrl,
         events: validListeners,
-        requestConfig
+        requestConfig: webhookRequestConfig
       }
       return this._registeredWebhooks[id];
     }

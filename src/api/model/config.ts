@@ -175,6 +175,8 @@ export interface Webhook {
      * }
      * ```
      * 
+     * Only `auth`, `headers`, `params`, `timeout`, `maxContentLength` and `maxBodyLength` are used. The URL, method, body, proxy and connection settings of the webhook request cannot be overridden, and the `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and `Proxy-*` headers are dropped.
+     * 
      * Please note, for security reasons, this is not returned when listing webhooks however it is returned when registering a webhook for verification purposes.
      */
     requestConfig?: AxiosRequestConfig;
@@ -610,6 +612,14 @@ export interface ConfigObject {
      * @default `https://sticker-api.openwa.dev`
      */
     stickerServerEndpoint?: string | boolean;
+    /**
+     * Webhooks registered with [[registerWebhook]] and files downloaded from URLs (e.g. [[sendFileFromUrl]], [[download]]) refuse to connect to loopback, private, link-local and other non-public addresses.
+     * 
+     * List hosts here (as `hostname` or `hostname:port`, or one comma-separated string) to let those requests reach them anyway, for example a webhook receiver on your own private network. Anyone who can call the API can then make the process send requests to these hosts.
+     * 
+     * @default `[]`
+     */
+    allowedOutboundHosts?: string[];
     /**
      * This will force the library to use the default cached raw github link for patches to shave a few hundred milliseconds from your launch time. If you use this option, you will need to wait about 5 minutes before trying out new patches.
      * @default `false`
