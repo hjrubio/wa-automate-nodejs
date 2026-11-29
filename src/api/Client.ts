@@ -27,6 +27,7 @@ import { Label } from './model/label';
 import { defaultProcessOptions, Mp4StickerConversionProcessOptions, StickerMetadata } from './model/media';
 import { getAndInjectLicense, getAndInjectLivePatch, getLicense } from "../controllers/patch_manager";
 import { SimpleListener } from './model/events';
+import { getEasyApiMethod } from './easy-api-methods';
 import { AwaitMessagesOptions, Collection, CollectorFilter, CollectorOptions } from '../structures/Collector';
 import { MessageCollector } from '../structures/MessageCollector';
 import { injectInitPatch } from '../controllers/init_patch';
@@ -583,6 +584,7 @@ export class Client {
 
 
   private async pup(pageFunction:EvaluateFunc<any>, ...args) {
+    if(typeof pageFunction !== 'function') throw new TypeError('pup only accepts a function');
     const invocation_id =  uuidv4().slice(-5);
     const {safeMode, callTimeout, idCorrection, logging} = this._createConfig;
     let _t : number;
@@ -1436,8 +1438,10 @@ public async testCallback(callbackToTest: SimpleListener, testData: any)  : Prom
    */
   public async isPhoneDisconnected() : Promise<boolean> {
     const phoneNotConnected: string = await this._page.evaluate(()=>WAPI.getLocaledString('active Internet connection'));
-    //@ts-ignore
-    return await this.pup(`!![...document.querySelectorAll("div")].find(e=>{return e.innerHTML.toLowerCase().includes("${phoneNotConnected.toLowerCase()}")})`)
+    return await this.pup(
+      (text: string) => !![...document.querySelectorAll("div")].find(e=>e.innerHTML.toLowerCase().includes(text)),
+      phoneNotConnected.toLowerCase()
+    ) as boolean;
   }
 
   /**
@@ -4649,17 +4653,18 @@ public async getStatus(contactId: ContactId) : Promise<{
       let {args} = rb
       const m = rb?.method || methodFromPath;
       log.info(`MDLWR - ${m} : ${JSON.stringify(rb || {})}`)
-      let methodRequiresArgs = false
-      if(args && !Array.isArray(args)) {
-        const methodArgs = parseFunction().parse(this[m]).args
-        log.info(`methodArgs: ${methodArgs}`)
-        if(methodArgs?.length > 0) methodRequiresArgs = true;
-        args = methodArgs.map(argName=> args[argName]);
-      }
-      else if(!args) args = [];
-      if(this[m]){
+      const method = getEasyApiMethod(this, m);
+      if(method){
+        let methodRequiresArgs = false
+        if(args && !Array.isArray(args)) {
+          const methodArgs = parseFunction().parse(method).args
+          log.info(`methodArgs: ${methodArgs}`)
+          if(methodArgs?.length > 0) methodRequiresArgs = true;
+          args = methodArgs.map(argName=> args[argName]);
+        }
+        else if(!args) args = [];
         try {
-        const response = await this[m](...args);
+        const response = await method.apply(this, args);
         let success = true;
         if(typeof response == 'string' && (response.startsWith("Error") || response.startsWith("ERROR"))) success = false
         return res.send({
@@ -4783,9 +4788,11 @@ public async getStatus(contactId: ContactId) : Promise<{
     if(!this._registeredWebhookListeners) this._registeredWebhookListeners={};
     if(!this._registeredWebhooks) this._registeredWebhooks={};
     const validListeners = [];
+    const simpleListeners = Object.values(SimpleListener) as string[];
       events.map(event=>{
+        if(typeof event !== 'string') return;
         if(!event.startsWith("on")) event = `on${event as string}` as SimpleListener;
-      if(this[event]){
+      if(simpleListeners.includes(event) && typeof this[event] === 'function'){
         validListeners.push(event);
         if(this._registeredWebhookListeners[event] === undefined){
           //set it up
