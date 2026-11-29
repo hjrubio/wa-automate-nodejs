@@ -4788,9 +4788,11 @@ public async getStatus(contactId: ContactId) : Promise<{
     if(!this._registeredWebhookListeners) this._registeredWebhookListeners={};
     if(!this._registeredWebhooks) this._registeredWebhooks={};
     const validListeners = [];
+    const simpleListeners = Object.values(SimpleListener) as string[];
       events.map(event=>{
+        if(typeof event !== 'string') return;
         if(!event.startsWith("on")) event = `on${event as string}` as SimpleListener;
-      if(this[event]){
+      if(simpleListeners.includes(event) && typeof this[event] === 'function'){
         validListeners.push(event);
         if(this._registeredWebhookListeners[event] === undefined){
           //set it up
