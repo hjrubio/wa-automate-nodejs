@@ -18,6 +18,7 @@ import { tmpdir } from 'os';
 import { Readable } from "stream";
 import { log } from "../logging/logging";
 import { import_ } from '@brillout/import'
+import { OutboundPolicy, outboundRequestConfig } from './outbound';
 const fsconstants = fsp.constants || {
   F_OK: 0,
   R_OK: 4,
@@ -140,27 +141,28 @@ export const isDataURL: (s: string) => boolean = (s: string) =>
  * @internal
  * A convinience method to download the buffer of a downloaded file
  * @param url The url
- * @param optionsOverride You can use this to override the [axios request config](https://github.com/axios/axios#request-config)
+ * @param optionsOverride Extra [axios request config](https://github.com/axios/axios#request-config). Only `auth`, `headers`, `params`, `timeout`, `maxContentLength` and `maxBodyLength` are used.
+ * @param policy Hosts that may be requested even though they resolve to a non-public address
  */
 export const getBufferFromUrl: (
   url: string,
-  optionsOverride?: any
+  optionsOverride?: any,
+  policy?: OutboundPolicy
 ) => Promise<[Buffer, any]> = async (
   url: string,
-  optionsOverride: AxiosRequestConfig = {}
+  optionsOverride: AxiosRequestConfig = {},
+  policy?: OutboundPolicy
 ) => {
   // eslint-disable-next-line no-useless-catch
   try {
-    const res = await axios({
+    const res = await axios(outboundRequestConfig(url, optionsOverride, policy, {
       method: 'get',
-      url,
       headers: {
         DNT: 1,
         'Upgrade-Insecure-Requests': 1,
       },
-      ...optionsOverride,
       responseType: 'arraybuffer',
-    });
+    }));
     return [Buffer.from(res.data, 'binary'), res.headers];
   } catch (error) {
     throw error;
@@ -172,18 +174,21 @@ export const getBufferFromUrl: (
  * @internal
  * A convinience method to download the [[DataURL]] of a file
  * @param url The url
- * @param optionsOverride You can use this to override the [axios request config](https://github.com/axios/axios#request-config)
+ * @param optionsOverride Extra [axios request config](https://github.com/axios/axios#request-config). Only `auth`, `headers`, `params`, `timeout`, `maxContentLength` and `maxBodyLength` are used.
+ * @param policy Hosts that may be requested even though they resolve to a non-public address
  */
 export const getDUrl: (
   url: string,
-  optionsOverride?: AxiosRequestConfig
+  optionsOverride?: AxiosRequestConfig,
+  policy?: OutboundPolicy
 ) => Promise<DataURL> = async (
   url: string,
-  optionsOverride: AxiosRequestConfig = {}
+  optionsOverride: AxiosRequestConfig = {},
+  policy?: OutboundPolicy
 ) => {
   // eslint-disable-next-line no-useless-catch
   try {
-    const [buff, headers] = await getBufferFromUrl(url, optionsOverride)
+    const [buff, headers] = await getBufferFromUrl(url, optionsOverride, policy)
     const dUrl: DataURL = `data:${
       headers['content-type']
     };base64,${buff.toString('base64')}` as DataURL;
@@ -301,9 +306,10 @@ export const generateGHIssueLink = (config : ConfigObject, sessionInfo: SessionI
  * @param {string} file - The file to be converted to a DataURL.
  * @param {AxiosRequestConfig} requestConfig - AxiosRequestConfig = {}
  * @param {string} filename - Filename with an extension so a datauri mimetype can be inferred.
+ * @param {OutboundPolicy} policy - Hosts that may be requested even though they resolve to a non-public address
  * @returns A DataURL
  */
-export const ensureDUrl = async (file : string | Buffer, requestConfig: AxiosRequestConfig = {}, filename?: string) => {
+export const ensureDUrl = async (file : string | Buffer, requestConfig: AxiosRequestConfig = {}, filename?: string, policy?: OutboundPolicy) => {
   if(Buffer.isBuffer(file)) {
     if(!filename) {
       const { ext } = await (await ft()).fileTypeFromBuffer(file);
@@ -317,7 +323,7 @@ export const ensureDUrl = async (file : string | Buffer, requestConfig: AxiosReq
       if(fs.existsSync(file) || fs.existsSync(relativePath)) {
         file = await datauri(fs.existsSync(file)  ? file : relativePath);
       } else if(isUrl(file)){
-        file = await getDUrl(file, requestConfig);
+        file = await getDUrl(file, requestConfig, policy);
       } else throw new CustomError(ERROR_NAME.FILE_NOT_FOUND,'Cannot find file. Make sure the file reference is relative, a valid URL or a valid DataURL')
     }
     if(!filename) {
@@ -367,8 +373,9 @@ export function rmFileAsync(file: string) {
  * @param outfileName The ouput filename of the file
  * @param desiredOutputType The type of file output required from this function
  * @param requestConfig optional axios config if file parameter is a url
+ * @param policy Hosts that may be requested even though they resolve to a non-public address
  */
-export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, desiredOutputType: keyof typeof FileOutputTypes, requestConfig ?: any ) => Promise<string | Buffer | Readable > = async (file, outfileName,  desiredOutputType, requestConfig) => {
+export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, desiredOutputType: keyof typeof FileOutputTypes, requestConfig ?: any, policy ?: OutboundPolicy ) => Promise<string | Buffer | Readable > = async (file, outfileName,  desiredOutputType, requestConfig, policy) => {
   let inputType;
   outfileName = sanitizeAccentedChars(outfileName)
   if(typeof file == 'string') {
@@ -398,7 +405,7 @@ export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, des
   switch(desiredOutputType) {
     case FileOutputTypes.DATA_URL:
     case FileOutputTypes.BASE_64:
-      return await ensureDUrl(file as string, requestConfig, outfileName);
+      return await ensureDUrl(file as string, requestConfig, outfileName, policy);
       break;
     case FileOutputTypes.TEMP_FILE_PATH: {
       /**
@@ -406,7 +413,7 @@ export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, des
        */
       let tfn = `${Crypto.randomBytes(6).readUIntLE(0, 6).toString(36)}.${outfileName}`;
       if(inputType != FileInputTypes.BUFFER){
-        file = await ensureDUrl(file as string, requestConfig, outfileName);
+        file = await ensureDUrl(file as string, requestConfig, outfileName, policy);
         const ext = mime.getExtension(file.match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0]);
         if(ext && !IGNORE_FILE_EXTS.includes(ext) && !tfn.endsWith(ext)) tfn = `${tfn}.${ext}`;
         file = Buffer.from(file.split(',')[1], 'base64')
@@ -418,11 +425,11 @@ export const assertFile : (file: AdvancedFile | Buffer, outfileName: string, des
       break;
     }
     case FileOutputTypes.BUFFER:
-      return Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName)).split(',')[1], 'base64');
+      return Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName, policy)).split(',')[1], 'base64');
       break;
     case FileOutputTypes.READ_STREAM: {
       if(inputType === FileInputTypes.VALIDATED_FILE_PATH) return fs.createReadStream(file)
-      else if(inputType != FileInputTypes.BUFFER) file = Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName)).split(',')[1], 'base64')
+      else if(inputType != FileInputTypes.BUFFER) file = Buffer.from((await ensureDUrl(file as string, requestConfig, outfileName, policy)).split(',')[1], 'base64')
       return Readable.from(file)
       break;
     }
